@@ -1,0 +1,377 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>AI Voice Assistant - WebRTC Client</title>
+    <style>
+        * {
+            margin: 0;
+            padding: 0;
+            box-sizing: border-box;
+        }
+        
+        body {
+            font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+            background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+            min-height: 100vh;
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            padding: 20px;
+        }
+        
+        .container {
+            background: white;
+            border-radius: 20px;
+            padding: 40px;
+            box-shadow: 0 20px 60px rgba(0,0,0,0.3);
+            max-width: 500px;
+            width: 100%;
+        }
+        
+        h1 {
+            color: #333;
+            margin-bottom: 10px;
+            text-align: center;
+        }
+        
+        .subtitle {
+            color: #666;
+            text-align: center;
+            margin-bottom: 30px;
+        }
+        
+        .status {
+            padding: 15px;
+            border-radius: 10px;
+            margin-bottom: 20px;
+            text-align: center;
+            font-weight: 500;
+        }
+        
+        .status.disconnected {
+            background: #fee;
+            color: #c33;
+        }
+        
+        .status.connecting {
+            background: #ffeaa7;
+            color: #856404;
+        }
+        
+        .status.ready {
+            background: #d4edda;
+            color: #155724;
+        }
+        
+        .status.calling {
+            background: #cce5ff;
+            color: #004085;
+        }
+        
+        .status.connected {
+            background: #d1f2eb;
+            color: #0d6832;
+        }
+        
+        .status.error {
+            background: #f8d7da;
+            color: #721c24;
+        }
+        
+        button {
+            width: 100%;
+            padding: 15px;
+            border: none;
+            border-radius: 10px;
+            font-size: 16px;
+            font-weight: 600;
+            cursor: pointer;
+            transition: all 0.3s;
+            margin-bottom: 10px;
+        }
+        
+        button:disabled {
+            opacity: 0.5;
+            cursor: not-allowed;
+        }
+        
+        .call-btn {
+            background: #28a745;
+            color: white;
+        }
+        
+        .call-btn:hover:not(:disabled) {
+            background: #218838;
+            transform: translateY(-2px);
+            box-shadow: 0 5px 15px rgba(40, 167, 69, 0.3);
+        }
+        
+        .hangup-btn {
+            background: #dc3545;
+            color: white;
+        }
+        
+        .hangup-btn:hover:not(:disabled) {
+            background: #c82333;
+            transform: translateY(-2px);
+            box-shadow: 0 5px 15px rgba(220, 53, 69, 0.3);
+        }
+        
+        .mute-btn {
+            background: #6c757d;
+            color: white;
+        }
+        
+        .mute-btn:hover:not(:disabled) {
+            background: #5a6268;
+            transform: translateY(-2px);
+            box-shadow: 0 5px 15px rgba(108, 117, 125, 0.3);
+        }
+        
+        .mute-btn.muted {
+            background: #ffc107;
+        }
+        
+        .mute-btn.muted:hover:not(:disabled) {
+            background: #e0a800;
+        }
+        
+        .logs {
+            margin-top: 20px;
+            padding: 15px;
+            background: #f8f9fa;
+            border-radius: 10px;
+            max-height: 200px;
+            overflow-y: auto;
+        }
+        
+        .log-entry {
+            font-size: 12px;
+            color: #666;
+            margin-bottom: 5px;
+            font-family: monospace;
+        }
+        
+        .log-entry.error {
+            color: #dc3545;
+        }
+        
+        .config {
+            margin-bottom: 20px;
+            padding: 15px;
+            background: #f8f9fa;
+            border-radius: 10px;
+        }
+        
+        .config label {
+            display: block;
+            margin-bottom: 5px;
+            color: #666;
+            font-size: 14px;
+        }
+        
+        .config input {
+            width: 100%;
+            padding: 10px;
+            border: 1px solid #ddd;
+            border-radius: 5px;
+            font-size: 14px;
+        }
+    </style>
+</head>
+<body>
+    <div class="container">
+        <h1>🎙️ AI Voice Assistant</h1>
+        <p class="subtitle">Powered by Twilio WebRTC & OpenAI</p>
+        
+        <div id="status" class="status disconnected">
+            Initializing...
+        </div>
+        
+        <div class="config">
+            <label for="apiUrl">Backend API URL:</label>
+            <input type="text" id="apiUrl" value="https://notifiable-jeni-unpalpablely.ngrok-free.dev" placeholder="https://your-api-url.com">
+        </div>
+        
+        <button id="callBtn" class="call-btn" disabled>
+            📞 Call AI Assistant
+        </button>
+        
+        <button id="muteBtn" class="mute-btn" disabled>
+            🔇 Mute
+        </button>
+        
+        <button id="hangupBtn" class="hangup-btn" disabled>
+            📴 Hang Up
+        </button>
+        
+        <div class="logs">
+            <div class="log-entry">Waiting for initialization...</div>
+        </div>
+    </div>
+
+        <!-- Twilio Voice SDK (local copy from npm @twilio/voice-sdk) -->
+    <script src="twilio.min.js"></script>
+    <script>
+        let device;
+        let activeConnection;
+        let isMuted = false;
+        
+        const statusEl = document.getElementById('status');
+        const callBtn = document.getElementById('callBtn');
+        const hangupBtn = document.getElementById('hangupBtn');
+        const muteBtn = document.getElementById('muteBtn');
+        const logsEl = document.querySelector('.logs');
+        const apiUrlInput = document.getElementById('apiUrl');
+        
+        function log(message, isError = false) {
+            const entry = document.createElement('div');
+            entry.className = 'log-entry' + (isError ? ' error' : '');
+            entry.textContent = `[${new Date().toLocaleTimeString()}] ${message}`;
+            logsEl.appendChild(entry);
+            logsEl.scrollTop = logsEl.scrollHeight;
+            console.log(message);
+        }
+        
+        function updateStatus(status, className) {
+            statusEl.textContent = status;
+            statusEl.className = 'status ' + className;
+        }
+        
+        async function initializeDevice() {
+            try {
+                updateStatus('Connecting...', 'connecting');
+                log('Fetching access token...');
+                
+                const apiUrl = apiUrlInput.value.trim();
+                const response = await fetch(`${apiUrl}/api/webrtc/token`, {
+                    method: 'POST'
+                });
+                
+                if (!response.ok) {
+                    throw new Error(`HTTP ${response.status}: ${await response.text()}`);
+                }
+                
+                const data = await response.json();
+                log(`Token received for identity: ${data.identity}`);
+                
+                // Check if Twilio SDK is loaded (v2.x exports Device directly)
+                if (typeof Twilio === 'undefined' || typeof Twilio.Device === 'undefined') {
+                    log('Twilio object: ' + typeof Twilio, true);
+                    if (typeof Twilio !== 'undefined') {
+                        log('Available Twilio properties: ' + Object.keys(Twilio).join(', '), true);
+                    }
+                    throw new Error('Twilio SDK failed to load. Please check the browser console for details.');
+                }
+                
+                // Initialize Twilio Device with v2.x API (modern @twilio/voice-sdk)
+                const { Device } = Twilio;
+                device = new Device(data.token, {
+                    codecPreferences: ['opus', 'pcmu'],
+                    edge: 'ashburn'
+                });
+
+                device.on('registered', () => {
+                    log('Device registered and ready for calls');
+                    updateStatus('Ready to call', 'ready');
+                    callBtn.disabled = false;
+                });
+
+                device.on('error', (error) => {
+                    log(`Device error: ${error.message || error}`, true);
+                    updateStatus('Error - check console', 'error');
+                    callBtn.disabled = false;
+                });
+
+                device.on('connect', (conn) => {
+                    const callSid = conn.parameters.CallSid;
+                    log(`Call connected - SID: ${callSid}`);
+                    log('Updating button states to connected...');
+                    
+                    updateStatus('In call', 'connected');
+                    callBtn.textContent = '📴 Hang Up';
+                    callBtn.disabled = false;
+                    hangupBtn.disabled = false;
+                    muteBtn.disabled = false;
+                    activeConnection = conn;
+                    
+                    log('Button states updated - all buttons should now be enabled');
+                });
+
+                device.on('disconnect', () => {
+                    log('Call ended');
+                    log('Resetting button states to ready...');
+                    
+                    updateStatus('Ready to call', 'ready');
+                    callBtn.textContent = '📞 Call AI Assistant';
+                    callBtn.disabled = false;
+                    hangupBtn.disabled = true;
+                    muteBtn.disabled = true;
+                    activeConnection = null;
+                    
+                    log('Button states reset - ready for next call');
+                });
+
+                device.on('incoming', (call) => {
+                    log('Incoming call received');
+                    call.accept();
+                });
+
+                // Register the device
+                await device.register();
+                
+            } catch (error) {
+                log(`Initialization error: ${error.message}`, true);
+                updateStatus('Failed to initialize', 'disconnected');
+            }
+        }
+        
+        callBtn.addEventListener('click', () => {
+            if (!device) {
+                log('Device not initialized', true);
+                return;
+            }
+            
+            if (activeConnection) {
+                // Hang up
+                log('Hanging up call...');
+                updateStatus('Ending call...', 'connecting');
+                callBtn.disabled = true;
+                hangupBtn.disabled = true;
+                activeConnection.disconnect();
+            } else {
+                // Start call
+                log('Initiating call...');
+                updateStatus('Calling...', 'calling');
+                callBtn.disabled = true;
+                const conn = device.connect();
+            }
+        });
+        
+        hangupBtn.addEventListener('click', () => {
+            if (activeConnection) {
+                log('Hanging up call...');
+                updateStatus('Ending call...', 'connecting');
+                callBtn.disabled = true;
+                hangupBtn.disabled = true;
+                activeConnection.disconnect();
+            }
+        });
+        
+        muteBtn.addEventListener('click', () => {
+            if (activeConnection) {
+                isMuted = !isMuted;
+                activeConnection.mute(isMuted);
+                muteBtn.classList.toggle('muted', isMuted);
+                muteBtn.textContent = isMuted ? '🔊 Unmute' : '🔇 Mute';
+                log(isMuted ? 'Microphone muted' : 'Microphone unmuted');
+            }
+        });
+        
+        // Initialize on page load
+        initializeDevice();
+    </script>
+</body>
+</html>
